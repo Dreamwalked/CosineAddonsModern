@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 object FlipperService {
     private val httpClient = HttpClient.newBuilder().build()
     private val connecting = AtomicBoolean(false)
+    private val connectionFailureReported = AtomicBoolean(false)
     private val bedSpamActive = AtomicBoolean(false)
     private val seenAuctions = LinkedHashSet<String>()
     private var socket: WebSocket? = null
@@ -80,8 +81,10 @@ object FlipperService {
                 httpClient.newWebSocketBuilder().buildAsync(uri, Listener()).whenComplete { _, error ->
                     if (error != null) {
                         connecting.set(false)
-                        Minecraft.getInstance().execute {
-                            ChatUtils.modMessage("§cFlipper connection failed: ${error.message ?: error.javaClass.simpleName}")
+                        if (connectionFailureReported.compareAndSet(false, true)) {
+                            Minecraft.getInstance().execute {
+                                ChatUtils.modMessage("§cFlipper connection failed: ${error.message ?: error.javaClass.simpleName}")
+                            }
                         }
                         scheduleReconnect()
                     }
@@ -99,6 +102,7 @@ object FlipperService {
 
     fun reconnect() {
         shouldReconnect = true
+        connectionFailureReported.set(false)
         socket?.abort()
         socket = null
         connecting.set(false)
@@ -125,12 +129,12 @@ object FlipperService {
     }
 
     fun setWebsocketUrl(value: String) {
-        val uri = runCatching { URI.create(value) }.getOrNull()
-        if (uri == null || uri.scheme !in setOf("ws", "wss") || uri.host.isNullOrBlank()) {
+        val normalizedUrl = FlipperConfig.normalizeWebsocketUrl(value)
+        if (normalizedUrl == null) {
             ChatUtils.modMessage("§cWebsocket URL must be a valid ws:// or wss:// address.")
             return
         }
-        FlipperConfig.websocketUrl = uri.toString()
+        FlipperConfig.websocketUrl = normalizedUrl
         FlipperConfig.save()
         ChatUtils.modMessage("Websocket URL set to §e${FlipperConfig.websocketUrl}§f. Reconnecting…")
         reconnect()
@@ -176,7 +180,75 @@ object FlipperService {
             FlipperUtils.formatNumber(FlipperConfig.maxAutoOpenCost)
         }
         ChatUtils.modMessage("maxAutoOpenCost=$maxCost")
+        if (FlipperConfig.autoOpenWhitelist.isEmpty()) {
+            ChatUtils.modMessage("autoOpenWhitelist=empty")
+        } else {
+            FlipperConfig.autoOpenWhitelist.forEach { (name, entry) ->
+                ChatUtils.modMessage(
+                    "whitelist: '$name' includes-match, profit >= ${FlipperUtils.formatNumber(entry.minimumProfit)}"
+                )
+            }
+        }
         ChatUtils.modMessage("websocketUrl=${FlipperConfig.websocketUrl}")
+    }
+
+    fun listWhitelist() {
+        if (FlipperConfig.autoOpenWhitelist.isEmpty()) {
+            ChatUtils.modMessage("Auto-open whitelist is empty.")
+            return
+        }
+        ChatUtils.modMessage("§bAuto-open whitelist (name contains):")
+        FlipperConfig.autoOpenWhitelist.forEach { (name, entry) ->
+            ChatUtils.modMessage(
+                "§e$name§f: profit at least §e${FlipperUtils.formatNumber(entry.minimumProfit)} coins"
+            )
+        }
+    }
+
+    fun addWhitelistItem(commandEntry: String) {
+        val separator = commandEntry.trim().lastIndexOf(' ')
+        if (separator <= 0) {
+            ChatUtils.modMessage("§cUsage: /cf whitelist add <item name> <minimum profit>")
+            return
+        }
+        val name = commandEntry.substring(0, separator).trim()
+        val minimumProfit = commandEntry.substring(separator + 1).trim().toDoubleOrNull()
+        if (minimumProfit == null || !minimumProfit.isFinite() || minimumProfit < 0.0) {
+            ChatUtils.modMessage("§cMinimum profit must be a number of coins at least zero.")
+            return
+        }
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) {
+            ChatUtils.modMessage("§cWhitelist item name cannot be empty.")
+            return
+        }
+        val oldKey = FlipperConfig.autoOpenWhitelist.keys.firstOrNull { it.equals(cleanName, ignoreCase = true) }
+        if (oldKey != null) FlipperConfig.autoOpenWhitelist.remove(oldKey)
+        FlipperConfig.autoOpenWhitelist[cleanName] = AutoOpenWhitelistEntry(
+            minimumProfit = minimumProfit.coerceAtLeast(0.0)
+        )
+        FlipperConfig.save()
+        ChatUtils.modMessage(
+            "Whitelisted names containing §e$cleanName§f with profit at least " +
+                "§e${FlipperUtils.formatNumber(minimumProfit)} coins§f."
+        )
+    }
+
+    fun removeWhitelistItem(name: String) {
+        val key = FlipperConfig.autoOpenWhitelist.keys.firstOrNull { it.equals(name.trim(), ignoreCase = true) }
+        if (key == null) {
+            ChatUtils.modMessage("§cNo whitelist entry named '${name.trim()}'.")
+            return
+        }
+        FlipperConfig.autoOpenWhitelist.remove(key)
+        FlipperConfig.save()
+        ChatUtils.modMessage("Removed §e$key§f from the auto-open whitelist.")
+    }
+
+    fun clearWhitelist() {
+        FlipperConfig.autoOpenWhitelist.clear()
+        FlipperConfig.save()
+        ChatUtils.modMessage("Auto-open whitelist cleared.")
     }
 
     fun setAutoOpen(value: Boolean) {
@@ -282,11 +354,17 @@ object FlipperService {
         client.player?.sendSystemMessage(message)
         playFlipSound()
 
-        if (FlipperConfig.autoOpen && pendingFlip == null && flip.startingBid <= FlipperConfig.maxAutoOpenCost) {
+        val whitelistBypass = FlipperConfig.autoOpenWhitelist.any { (name, entry) ->
+            flip.itemName.contains(name, ignoreCase = true) &&
+                flip.profit >= entry.minimumProfit
+        }
+        if (FlipperConfig.autoOpen && pendingFlip == null &&
+            (flip.startingBid <= FlipperConfig.maxAutoOpenCost || whitelistBypass)) {
             pendingFlip = flip
             pendingSince = System.currentTimeMillis()
             client.player?.connection?.sendCommand("viewauction ${flip.id}")
-        } else if (FlipperConfig.autoOpen && flip.startingBid > FlipperConfig.maxAutoOpenCost) {
+        } else if (FlipperConfig.autoOpen && !whitelistBypass &&
+            flip.startingBid > FlipperConfig.maxAutoOpenCost) {
             ChatUtils.modMessage(
                 "§eSkipped auto-opening ${flip.itemName}: ${FlipperUtils.formatNumber(flip.startingBid)} exceeds " +
                     "the ${FlipperUtils.formatNumber(FlipperConfig.maxAutoOpenCost)} coin limit."
@@ -464,6 +542,7 @@ object FlipperService {
         override fun onOpen(webSocket: WebSocket) {
             socket = webSocket
             connecting.set(false)
+            connectionFailureReported.set(false)
             webSocket.request(1)
             Minecraft.getInstance().execute {
                 ChatUtils.modMessage("§aFlipper connected.§f Auto-open ${onOff(FlipperConfig.autoOpen)}, auto-buy ${onOff(FlipperConfig.autoBuy)}")

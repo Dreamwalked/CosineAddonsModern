@@ -13,7 +13,7 @@ object FlipperTimer {
         if (endsAt <= 0L) start(60.0)
         HudElementRegistry.addLast(
             Identifier.fromNamespaceAndPath("cosine-addons-modern", "flip_timer")
-        ) { graphics, _ ->
+        ) { graphics ->
             if (!FlipperConfig.flipTimer) return@addLast
             val now = System.currentTimeMillis()
             if (endsAt <= now) endsAt = now + 60_000L

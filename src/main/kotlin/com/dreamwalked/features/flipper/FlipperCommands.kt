@@ -20,6 +20,8 @@ object FlipperCommands {
                 ChatUtils.modMessage("/cf autoopen|autobuy|bed|safety|presniper|relist|fliptimer [true|false]")
                 ChatUtils.modMessage("/cf minprofit1|minprofit2 <coins> <percent>")
                 ChatUtils.modMessage("/cf maxautoopencost <coins>; /cf bedspamdelay <ms>")
+                ChatUtils.modMessage("/cf whitelist add <item name> <minimum profit>")
+                ChatUtils.modMessage("/cf whitelist remove <item name>|clear")
                 ChatUtils.modMessage("/cf timerx|timery <pixels>")
                 ChatUtils.modMessage("/cf flipsound <pling|levelup|orb|chime|allay|off>")
                 1
@@ -88,6 +90,19 @@ object FlipperCommands {
                     ChatUtils.modMessage("Maximum auto-open cost set to unlimited")
                     1
                 }))
+            .then(literal("whitelist")
+                .executes { FlipperService.listWhitelist(); 1 }
+                .then(literal("add")
+                    .then(argument("entry", StringArgumentType.greedyString()).executes { context ->
+                        FlipperService.addWhitelistItem(StringArgumentType.getString(context, "entry"))
+                        1
+                    }))
+                .then(literal("remove")
+                    .then(argument("itemName", StringArgumentType.greedyString()).executes { context ->
+                        FlipperService.removeWhitelistItem(StringArgumentType.getString(context, "itemName"))
+                        1
+                    }))
+                .then(literal("clear").executes { FlipperService.clearWhitelist(); 1 }))
             .then(literal("send").then(argument("message", StringArgumentType.greedyString()).executes { context ->
                 FlipperService.send(StringArgumentType.getString(context, "message"))
                 1
@@ -139,7 +154,7 @@ object FlipperCommands {
             ChatUtils.modMessage("Websocket URL: ${FlipperConfig.websocketUrl}")
             1
         }
-        .then(argument("url", StringArgumentType.string()).executes { context ->
+        .then(argument("url", StringArgumentType.greedyString()).executes { context ->
             FlipperService.setWebsocketUrl(StringArgumentType.getString(context, "url"))
             1
         })

@@ -4,6 +4,7 @@ import com.dreamwalked.features.CosineStatus
 import com.dreamwalked.features.NoJumpDelay
 import com.dreamwalked.features.NoPlaceDelay
 import com.dreamwalked.features.flipper.FlipperCommands
+import com.dreamwalked.features.flipper.FlipperKeybinds
 import com.dreamwalked.features.flipper.FlipperService
 import com.dreamwalked.utils.AutoUpdater
 import net.fabricmc.api.ClientModInitializer
@@ -22,6 +23,7 @@ object CosineClient : ClientModInitializer {
         NoPlaceDelay.init()
         CosineStatus.init()
         FlipperService.init()
+        FlipperKeybinds.init()
         AutoUpdater.init()
     }
 }

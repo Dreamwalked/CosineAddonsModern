@@ -33,13 +33,13 @@ object CosineStatus {
             if (client.level != null) tick(client)
         }
 
-        // HUD elements now extract their draw commands into the 26.2 GUI render state.
-        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("cosine-addons-modern", "hud")) { graphics, _ ->
+        // HUD elements extract their draw commands into the GUI render state.
+        HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("cosine-addons-modern", "hud")) { graphics ->
             if (!Config.cosineStatus) return@addLast
             renderHud(graphics)
         }
 
-        // Gizmos must be submitted during the level extraction phase in 26.2.
+        // Gizmos must be submitted during the level extraction phase.
         LevelExtractionEvents.END_EXTRACTION.register { context ->
             if (Config.cosineStatus) {
                 renderESP(context)

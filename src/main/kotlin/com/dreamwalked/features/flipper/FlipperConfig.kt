@@ -1,8 +1,15 @@
 package com.dreamwalked.features.flipper
 
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import net.minecraft.client.Minecraft
+import java.net.URI
 import java.nio.file.Files
 import java.util.Properties
+
+data class AutoOpenWhitelistEntry(
+    val minimumProfit: Double
+)
 
 object FlipperConfig {
     var autoConnect = true
@@ -23,6 +30,7 @@ object FlipperConfig {
     var flipTimerY = 175
     var flipSound = "pling"
     var websocketUrl = "ws://localhost:8080"
+    val autoOpenWhitelist: LinkedHashMap<String, AutoOpenWhitelistEntry> = linkedMapOf()
 
     private val path
         get() = Minecraft.getInstance().gameDirectory.toPath()
@@ -52,8 +60,27 @@ object FlipperConfig {
         flipTimerX = properties.getProperty("flipTimerX")?.toIntOrNull()?.coerceAtLeast(0) ?: flipTimerX
         flipTimerY = properties.getProperty("flipTimerY")?.toIntOrNull()?.coerceAtLeast(0) ?: flipTimerY
         flipSound = properties.getProperty("flipSound")?.lowercase() ?: flipSound
-        websocketUrl = properties.getProperty("websocketUrl")?.takeIf { it.startsWith("ws://") || it.startsWith("wss://") }
-            ?: websocketUrl
+        websocketUrl = properties.getProperty("websocketUrl")?.let(::normalizeWebsocketUrl) ?: websocketUrl
+        properties.getProperty("autoOpenWhitelist")?.let { encoded ->
+            runCatching {
+                val json = JsonParser.parseString(encoded).asJsonObject
+                autoOpenWhitelist.clear()
+                json.entrySet().forEach { (name, value) ->
+                    val entry = if (value.isJsonObject) {
+                        val entryJson = value.asJsonObject
+                        AutoOpenWhitelistEntry(
+                            minimumProfit = entryJson.get("minimumProfit")?.asDouble ?: 0.0
+                        )
+                    } else {
+                        // Entries in the original format only stored a price threshold.
+                        AutoOpenWhitelistEntry(minimumProfit = 0.0)
+                    }
+                    if (name.isNotBlank() && entry.minimumProfit >= 0.0) {
+                        autoOpenWhitelist[name] = entry
+                    }
+                }
+            }
+        }
     }
 
     fun save() {
@@ -76,10 +103,27 @@ object FlipperConfig {
             setProperty("flipTimerY", flipTimerY.toString())
             setProperty("flipSound", flipSound)
             setProperty("websocketUrl", websocketUrl)
+            setProperty("autoOpenWhitelist", JsonObject().apply {
+                autoOpenWhitelist.forEach { (name, entry) ->
+                    add(name, JsonObject().apply {
+                        addProperty("minimumProfit", entry.minimumProfit)
+                    })
+                }
+            }.toString())
         }
         runCatching {
             Files.createDirectories(path.parent)
             Files.newOutputStream(path).use { properties.store(it, "Cosine Addons Modern flipper settings") }
         }
+    }
+
+    fun normalizeWebsocketUrl(value: String): String? {
+        val uri = runCatching { URI.create(value.trim()) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase()
+        if (scheme !in setOf("ws", "wss") || uri.host.isNullOrBlank()) return null
+        if (uri.port != -1) return uri.toString()
+        return runCatching {
+            URI(scheme, uri.userInfo, uri.host, 8080, uri.path, uri.query, uri.fragment).toString()
+        }.getOrNull()
     }
 }
